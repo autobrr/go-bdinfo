@@ -347,6 +347,31 @@ func TestCLI_ListFlagValidationAndMultiDiscGuard(t *testing.T) {
 		}
 	})
 
+	t.Run("same list from ancestor or BDMV", func(t *testing.T) {
+		want, _, err := runCLIForTest(folder, "--list", "--json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{filepath.Dir(folder), filepath.Join(folder, "BDMV")} {
+			got, _, err := runCLIForTest(path, "--list", "--json")
+			if err != nil || got != want {
+				t.Errorf("list for %s differs from disc root (err=%v)", path, err)
+			}
+		}
+	})
+
+	t.Run("reject mixed ISO and extracted disc", func(t *testing.T) {
+		parent := t.TempDir()
+		writeCLIDiscFixture(t, filepath.Join(parent, "Disc1"))
+		if err := os.WriteFile(filepath.Join(parent, "Disc2.ISO"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := runCLIForTest(parent, "--list")
+		if err == nil || !strings.Contains(err.Error(), "--list requires a single") {
+			t.Fatalf("expected ambiguous source error, got %v", err)
+		}
+	})
+
 	t.Run("list resolves directory containing a single ISO", func(t *testing.T) {
 		isoDir := t.TempDir()
 		iso := buildCLIFixtureISO(t, folder)

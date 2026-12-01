@@ -246,41 +246,6 @@ func parsePlaylistArgs(raw []string) []string {
 	return out
 }
 
-func filterROMToPlaylist(rom *bdrom.BDROM, playlistName string) error {
-	return filterROMToPlaylists(rom, []string{playlistName})
-}
-
-func filterROMToPlaylists(rom *bdrom.BDROM, playlistNames []string) error {
-	if rom == nil {
-		return errors.New("rom is nil")
-	}
-	selected := parsePlaylistArgs(playlistNames)
-	if len(selected) == 0 {
-		return nil
-	}
-
-	filtered := make(map[string]*bdrom.PlaylistFile, len(selected))
-	var missing []string
-	for _, name := range selected {
-		pl, ok := rom.PlaylistFiles[name]
-		if !ok {
-			missing = append(missing, name)
-			continue
-		}
-		filtered[name] = pl
-	}
-	if len(missing) == 1 {
-		return fmt.Errorf("playlist not found: %s", missing[0])
-	}
-	if len(missing) > 1 {
-		return fmt.Errorf("playlists not found: %s", strings.Join(missing, ", "))
-	}
-
-	rom.PlaylistFiles = filtered
-	rom.PlaylistOrder = selected
-	return nil
-}
-
 func runRoot(cmd *cobra.Command, args []string, opts *rootOptions) error {
 	if opts.selfUpdate {
 		return runSelfUpdate(cmd.Context())
@@ -430,6 +395,24 @@ func runSelfUpdate(ctx context.Context) error {
 	return nil
 }
 
+// findDiscSources skips unreadable entries and does not descend into disc contents.
+func findDiscSources(path string) (bdmvDirs, isoFiles []string) {
+	_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && strings.EqualFold(d.Name(), "BDMV") {
+			bdmvDirs = append(bdmvDirs, p)
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && strings.HasSuffix(strings.ToLower(p), ".iso") {
+			isoFiles = append(isoFiles, p)
+		}
+		return nil
+	})
+	return bdmvDirs, isoFiles
+}
+
 func runForPath(ctx context.Context, path string, settings settings.Settings, progress bool, out io.Writer, errOut io.Writer) error {
 	lower := strings.ToLower(path)
 	if strings.HasSuffix(lower, ".iso") {
@@ -443,33 +426,10 @@ func runForPath(ctx context.Context, path string, settings settings.Settings, pr
 		return nil
 	}
 
-	bdmvDirs := []string{}
-	_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() && strings.EqualFold(d.Name(), "BDMV") {
-			bdmvDirs = append(bdmvDirs, p)
-			return filepath.SkipDir
-		}
-		return nil
-	})
-	isIsoLevel := false
-	isoFiles := []string{}
-	if len(bdmvDirs) == 0 {
-		_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if !d.IsDir() && strings.HasSuffix(strings.ToLower(p), ".iso") {
-				isoFiles = append(isoFiles, p)
-			}
-			return nil
-		})
-		if len(isoFiles) > 0 {
-			isIsoLevel = true
-			bdmvDirs = isoFiles
-		}
+	bdmvDirs, isoFiles := findDiscSources(path)
+	isIsoLevel := len(bdmvDirs) == 0 && len(isoFiles) > 0
+	if isIsoLevel {
+		bdmvDirs = isoFiles
 	}
 
 	if len(bdmvDirs) > 1 || isIsoLevel {

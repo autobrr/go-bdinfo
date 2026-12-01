@@ -546,6 +546,9 @@ func filterROMToPlaylists(rom *bdrom.BDROM, playlistOnly string, playlistsOnly [
 	}
 	selected := normalizePlaylistSelection(playlistOnly, playlistsOnly)
 	if len(selected) == 0 {
+		if playlistOnly != "" || len(playlistsOnly) > 0 {
+			return errors.New("playlist selection contains no playlist names")
+		}
 		return nil
 	}
 

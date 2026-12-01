@@ -325,6 +325,19 @@ func TestPlaylistSelection_BackwardCompatAndMissingErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("explicit selection without names", func(t *testing.T) {
+		cfg := bdinfo.DefaultSettings(".")
+		cfg.PlaylistOnly = ","
+		if _, err := bdinfo.Run(t.Context(), bdinfo.Options{Path: root, Settings: cfg}); err == nil {
+			t.Error("Run accepted comma-only selection")
+		}
+		cfg.PlaylistOnly = ""
+		cfg.PlaylistsOnly = []string{" "}
+		if _, err := bdinfo.DiscoverPlaylists(t.Context(), bdinfo.Options{Path: root, Settings: cfg}); err == nil {
+			t.Error("DiscoverPlaylists accepted whitespace-only selection")
+		}
+	})
+
 	t.Run("single missing playlist", func(t *testing.T) {
 		cfg := bdinfo.DefaultSettings(".")
 		cfg.PlaylistsOnly = []string{"00001", "00099"}

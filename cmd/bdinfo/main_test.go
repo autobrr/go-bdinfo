@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/autobrr/go-bdinfo/internal/bdrom"
 	"github.com/autobrr/go-bdinfo/internal/fs/udf"
 )
 
@@ -57,47 +56,6 @@ func TestNormalizePlaylistName(t *testing.T) {
 				t.Fatalf("normalizePlaylistName(%q)=%q want=%q", tt.input, got, tt.want)
 			}
 		})
-	}
-}
-
-func TestFilterROMToPlaylist(t *testing.T) {
-	rom := &bdrom.BDROM{
-		PlaylistFiles: map[string]*bdrom.PlaylistFile{
-			"00000.MPLS": {Name: "00000.MPLS"},
-			"00001.MPLS": {Name: "00001.MPLS"},
-		},
-		PlaylistOrder: []string{"00000.MPLS", "00001.MPLS"},
-	}
-
-	if err := filterROMToPlaylist(rom, "playlist/00001.mpls"); err != nil {
-		t.Fatalf("filterROMToPlaylist() error = %v", err)
-	}
-
-	if len(rom.PlaylistFiles) != 1 {
-		t.Fatalf("playlist files len = %d want = 1", len(rom.PlaylistFiles))
-	}
-	if _, ok := rom.PlaylistFiles["00001.MPLS"]; !ok {
-		t.Fatalf("filtered playlist 00001.MPLS not found")
-	}
-	if len(rom.PlaylistOrder) != 1 || rom.PlaylistOrder[0] != "00001.MPLS" {
-		t.Fatalf("playlist order = %q want = [00001.MPLS]", strings.Join(rom.PlaylistOrder, ","))
-	}
-}
-
-func TestFilterROMToPlaylist_Missing(t *testing.T) {
-	rom := &bdrom.BDROM{
-		PlaylistFiles: map[string]*bdrom.PlaylistFile{
-			"00000.MPLS": {Name: "00000.MPLS"},
-		},
-		PlaylistOrder: []string{"00000.MPLS"},
-	}
-
-	err := filterROMToPlaylist(rom, "00077")
-	if err == nil {
-		t.Fatal("expected error for missing playlist")
-	}
-	if !strings.Contains(err.Error(), "playlist not found") {
-		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
@@ -157,33 +115,6 @@ func TestParsePlaylistArgs(t *testing.T) {
 				t.Fatalf("parsePlaylistArgs(%q) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
-	}
-}
-
-func TestFilterROMToPlaylists_MultipleAndMissing(t *testing.T) {
-	rom := &bdrom.BDROM{
-		PlaylistFiles: map[string]*bdrom.PlaylistFile{
-			"00000.MPLS": {Name: "00000.MPLS"},
-			"00001.MPLS": {Name: "00001.MPLS"},
-			"00002.MPLS": {Name: "00002.MPLS"},
-		},
-		PlaylistOrder: []string{"00000.MPLS", "00001.MPLS", "00002.MPLS"},
-	}
-
-	if err := filterROMToPlaylists(rom, []string{"00002,playlist/00000.mpls", "00002.MPLS"}); err != nil {
-		t.Fatalf("filterROMToPlaylists() error = %v", err)
-	}
-	wantOrder := []string{"00002.MPLS", "00000.MPLS"}
-	if !slices.Equal(rom.PlaylistOrder, wantOrder) {
-		t.Fatalf("playlist order = %v, want %v", rom.PlaylistOrder, wantOrder)
-	}
-	if len(rom.PlaylistFiles) != 2 {
-		t.Fatalf("playlist files len = %d, want 2", len(rom.PlaylistFiles))
-	}
-
-	err := filterROMToPlaylists(rom, []string{"00002", "00077", "00088.mpls"})
-	if err == nil || !strings.Contains(err.Error(), "playlists not found: 00077.MPLS, 00088.MPLS") {
-		t.Fatalf("err = %v, want playlists not found: 00077.MPLS, 00088.MPLS", err)
 	}
 }
 

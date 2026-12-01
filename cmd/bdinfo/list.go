@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -133,36 +132,16 @@ func resolveSingleDiscPath(path string) (string, error) {
 		return path, nil
 	}
 
-	var bdmvDirs []string
-	_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() && strings.EqualFold(d.Name(), "BDMV") {
-			bdmvDirs = append(bdmvDirs, p)
-			return filepath.SkipDir
-		}
-		return nil
-	})
-	if len(bdmvDirs) > 1 {
-		return "", fmt.Errorf("--list requires a single Blu-ray folder or ISO path (found %d discs under %s)", len(bdmvDirs), path)
+	root, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	bdmvDirs, isoFiles := findDiscSources(root)
+	if count := len(bdmvDirs) + len(isoFiles); count > 1 {
+		return "", fmt.Errorf("--list requires a single Blu-ray folder or ISO path (found %d discs under %s)", count, path)
 	}
 	if len(bdmvDirs) == 1 {
-		return path, nil
-	}
-
-	var isoFiles []string
-	_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if !d.IsDir() && strings.HasSuffix(strings.ToLower(p), ".iso") {
-			isoFiles = append(isoFiles, p)
-		}
-		return nil
-	})
-	if len(isoFiles) > 1 {
-		return "", fmt.Errorf("--list requires a single Blu-ray folder or ISO path (found %d ISO files under %s)", len(isoFiles), path)
+		return filepath.Dir(bdmvDirs[0]), nil
 	}
 	if len(isoFiles) == 1 {
 		return isoFiles[0], nil
