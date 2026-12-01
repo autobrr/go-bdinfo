@@ -44,6 +44,9 @@ bdinfo /path/to/bluray --summaryonly --main --stdout
 bdinfo /path/to/bluray --forumsonly --main
 bdinfo /path/to/bluray --main
 bdinfo /path/to/bluray --summaryonly
+bdinfo /path/to/bluray --list
+bdinfo /path/to/bluray --list --json
+bdinfo /path/to/bluray --playlist 00001.mpls,00002.mpls --summaryonly --stdout
 bdinfo update
 bdinfo version
 ```
@@ -115,8 +118,8 @@ its first entry for the default path.
 
 `Run` returns timelines for the playlists contributing to its selected report.
 Summary and full-report selection can differ. `DiscoverPlaylists` returns timing
-metadata for every discovered playlist, or the explicit `Settings.PlaylistOnly`
-selection. Report filters do not narrow discovery. Discovery never calls a collector.
+metadata for every discovered playlist, or the explicit `Settings.PlaylistOnly` /
+`Settings.PlaylistsOnly` selection. Report filters do not narrow discovery. Discovery never calls a collector.
 
 Set `Options.VideoConsumer` to a `video.Factory` from
 `github.com/autobrr/go-bdinfo/pkg/bdinfo/video` to collect complete video elementary
@@ -124,8 +127,8 @@ streams during the existing scan. This also enables timeline capture. Return
 `(nil, nil)` to decline a source/PID. Inspect the per-occurrence mappings to select
 primary HEVC. PID order and bitrate do not identify the primary stream. A physical
 source/PID is collected once, even when several playlists or occurrences use it.
-Collection runs before main/biggest report selection. `Settings.PlaylistOnly`
-restricts scanning to that playlist's sources. Otherwise collection can cover the
+Collection runs before main/biggest report selection. `Settings.PlaylistOnly` and
+`Settings.PlaylistsOnly` restrict scanning to the selected playlist sources. Otherwise collection can cover the
 broader disc scan. Decline unneeded sources/PIDs in the factory to limit decoder work.
 
 Each accepted consumer receives ordered synchronous `Consume` and
@@ -187,6 +190,9 @@ collection buffers, detailed timeline allocations, or new workers.
 
 - `-o, --reportfilename` (use `-` for stdout)
 - `--stdout` (write report to stdout)
+- `--list` (list discovered playlists to stdout without scanning M2TS streams or writing report files; cannot be combined with report output/format flags)
+- `--json` (output `--list` results as structured JSON including disc metadata, playlists, clips, angles, loop flag, and 45 kHz timeline; requires `--list`)
+- `--playlist` (process only selected playlist(s), comma-separated or repeatable, e.g. `--playlist 00001.mpls,00002.mpls` or `--playlist 00001 --playlist 00002`)
 - `--main` (only main playlist; likely what you want)
 - `-f, --forumsonly` (only forums paste block)
 - `-s, --summaryonly` (only quick summary block; likely what you want)

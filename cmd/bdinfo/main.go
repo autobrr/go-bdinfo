@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +31,7 @@ var version = "dev"
 type rootOptions struct {
 	path             string
 	pathFlag         string
-	playlist         string
+	playlists        []string
 	reportPath       string
 	reportFile       string
 	filterShortValue int
@@ -48,6 +50,8 @@ type rootOptions struct {
 	summaryOnly      bool
 	stdout           bool
 	printToConsole   bool
+	list             bool
+	jsonOut          bool
 	selfUpdate       bool
 	progress         bool
 
@@ -59,8 +63,6 @@ type rootOptions struct {
 	imagePrefixValue    string
 	isExecutedAsScript  bool
 }
-
-var opts rootOptions
 
 const helpBanner = "" +
 	"                                                                                \n" +
@@ -77,74 +79,82 @@ const helpTemplate = helpBanner + `
 
 {{end}}{{if or .Runnable .HasSubCommands}}{{.UsageString}}{{end}}`
 
-var rootCmd = &cobra.Command{
-	Use:           "bdinfo <path>",
-	Short:         "Go rewrite of BDInfo.",
-	Args:          cobra.MaximumNArgs(1),
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	RunE:          runRoot,
-}
+var rootCmd = newRootCmd()
 
-var updateCmd = &cobra.Command{
-	Use:   "update",
-	Short: "Update bdinfo",
-	Long:  "Update bdinfo to latest version (release builds only).",
-	RunE: func(cmd *cobra.Command, args []string) error {
-		return runSelfUpdate(cmd.Context())
-	},
-	DisableFlagsInUseLine: true,
-}
+func newRootCmd() *cobra.Command {
+	opts := &rootOptions{}
+	cmd := &cobra.Command{
+		Use:           "bdinfo <path>",
+		Short:         "Go rewrite of BDInfo.",
+		Args:          cobra.MaximumNArgs(1),
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runRoot(cmd, args, opts)
+		},
+	}
 
-var versionCmd = &cobra.Command{
-	Use:   "version",
-	Short: "Print version information",
-	RunE: func(cmd *cobra.Command, args []string) error {
-		fmt.Fprintf(cmd.OutOrStdout(), "bdinfo version: %s\n", version)
-		return nil
-	},
-	DisableFlagsInUseLine: true,
-}
+	updateCmd := &cobra.Command{
+		Use:   "update",
+		Short: "Update bdinfo",
+		Long:  "Update bdinfo to latest version (release builds only).",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runSelfUpdate(cmd.Context())
+		},
+		DisableFlagsInUseLine: true,
+	}
 
-func init() {
-	rootCmd.SetOut(os.Stdout)
-	rootCmd.SetErr(os.Stderr)
-	rootCmd.SetHelpTemplate(helpTemplate)
+	versionCmd := &cobra.Command{
+		Use:   "version",
+		Short: "Print version information",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			fmt.Fprintf(cmd.OutOrStdout(), "bdinfo version: %s\n", version)
+			return nil
+		},
+		DisableFlagsInUseLine: true,
+	}
+
+	cmd.SetOut(os.Stdout)
+	cmd.SetErr(os.Stderr)
+	cmd.SetHelpTemplate(helpTemplate)
 
 	// Official BDInfo compatibility: path as required flag. Positional arg still supported.
-	rootCmd.Flags().StringVarP(&opts.pathFlag, "path", "p", "", "Required. The path to iso or bluray folder")
-	rootCmd.Flags().StringVar(&opts.playlist, "playlist", "", "Process only the selected playlist (e.g. 00000.mpls)")
-	rootCmd.Flags().StringVarP(&opts.reportPath, "reportpath", "r", "", "The folder where report will be saved (compat)")
-	rootCmd.Flags().StringVarP(&opts.reportFile, "reportfilename", "o", "", "The report filename with extension (use - for stdout)")
-	rootCmd.Flags().BoolVar(&opts.stdout, "stdout", false, "Write report to stdout")
-	rootCmd.Flags().BoolVarP(&opts.genDiag, "generatestreamdiagnostics", "g", false, "Generate the stream diagnostics section")
-	rootCmd.Flags().BoolVarP(&opts.extDiag, "extendedstreamdiagnostics", "e", false, "Enable extended video diagnostics (HEVC metadata)")
-	rootCmd.Flags().BoolVarP(&opts.enableSSIF, "enablessif", "b", false, "Enable SSIF support (default on; use --enablessif=false to disable)")
-	rootCmd.Flags().BoolVarP(&opts.displayChapterCount, "displaychaptercount", "c", false, "Enable chapter count (compat)")
-	rootCmd.Flags().BoolVarP(&opts.autoSaveReport, "autosavereport", "a", false, "Auto save report (compat)")
+	cmd.Flags().StringVarP(&opts.pathFlag, "path", "p", "", "Required. The path to iso or bluray folder")
+	cmd.Flags().StringArrayVar(&opts.playlists, "playlist", nil, "Process only the selected playlist(s), comma-separated or repeatable (e.g. 00001.mpls,00002.mpls)")
+	cmd.Flags().StringVarP(&opts.reportPath, "reportpath", "r", "", "The folder where report will be saved (compat)")
+	cmd.Flags().StringVarP(&opts.reportFile, "reportfilename", "o", "", "The report filename with extension (use - for stdout)")
+	cmd.Flags().BoolVar(&opts.stdout, "stdout", false, "Write report to stdout")
+	cmd.Flags().BoolVarP(&opts.genDiag, "generatestreamdiagnostics", "g", false, "Generate the stream diagnostics section")
+	cmd.Flags().BoolVarP(&opts.extDiag, "extendedstreamdiagnostics", "e", false, "Enable extended video diagnostics (HEVC metadata)")
+	cmd.Flags().BoolVarP(&opts.enableSSIF, "enablessif", "b", false, "Enable SSIF support (default on; use --enablessif=false to disable)")
+	cmd.Flags().BoolVarP(&opts.displayChapterCount, "displaychaptercount", "c", false, "Enable chapter count (compat)")
+	cmd.Flags().BoolVarP(&opts.autoSaveReport, "autosavereport", "a", false, "Auto save report (compat)")
 	// No short flag: `-f` is already used by `--forumsonly` in this CLI.
-	rootCmd.Flags().BoolVar(&opts.generateFrameData, "generateframedatafile", false, "Generate frame data file (compat)")
-	rootCmd.Flags().BoolVarP(&opts.filterLooping, "filterloopingplaylists", "l", false, "Filter looping playlists (default on; use --filterloopingplaylists=false to disable)")
-	rootCmd.Flags().BoolVarP(&opts.filterShort, "filtershortplaylist", "y", false, "Filter short playlists (default on; use --filtershortplaylist=false to disable)")
-	rootCmd.Flags().IntVarP(&opts.filterShortValue, "filtershortplaylistvalue", "v", 20, "Short playlist length threshold in seconds")
-	rootCmd.Flags().BoolVarP(&opts.useImagePrefix, "useimageprefix", "i", false, "Use image prefix (compat)")
-	rootCmd.Flags().StringVarP(&opts.imagePrefixValue, "useimageprefixvalue", "x", "video-", "Image prefix (compat)")
-	rootCmd.Flags().BoolVarP(&opts.keepOrder, "keepstreamorder", "k", false, "Keep stream order")
-	rootCmd.Flags().BoolVarP(&opts.genSummary, "generatetextsummary", "m", false, "Generate quick summary block (default on; use --generatetextsummary=false to disable)")
-	rootCmd.Flags().BoolVarP(&opts.includeNotes, "includeversionandnotes", "q", false, "Include version and scan notes (default on; use --includeversionandnotes=false to disable)")
-	rootCmd.Flags().BoolVarP(&opts.groupByTime, "groupbytime", "j", false, "Group by time")
-	rootCmd.Flags().BoolVarP(&opts.forumsOnly, "forumsonly", "f", false, "Output only the forums paste block")
-	rootCmd.Flags().BoolVar(&opts.mainOnly, "main", false, "Output only the main playlist (likely what you want)")
-	rootCmd.Flags().BoolVarP(&opts.bigPlaylistOnly, "printonlybigplaylist", "z", false, "Print report with only biggest playlist (compat)")
-	rootCmd.Flags().BoolVarP(&opts.printToConsole, "printtoconsole", "w", false, "Print report to console (compat)")
-	rootCmd.Flags().BoolVarP(&opts.summaryOnly, "summaryonly", "s", false, "Output only the quick summary block (likely what you want)")
-	rootCmd.Flags().BoolVarP(&opts.isExecutedAsScript, "isexecutedasscript", "d", false, "Check if is executed as script (compat)")
-	rootCmd.Flags().BoolVar(&opts.selfUpdate, "self-update", false, "Update bdinfo to latest version (release builds only)")
-	rootCmd.Flags().BoolVar(&opts.selfUpdate, "update", false, "Update bdinfo to latest version (release builds only)")
-	rootCmd.Flags().BoolVar(&opts.progress, "progress", false, "Print scan progress to stderr")
+	cmd.Flags().BoolVar(&opts.generateFrameData, "generateframedatafile", false, "Generate frame data file (compat)")
+	cmd.Flags().BoolVarP(&opts.filterLooping, "filterloopingplaylists", "l", false, "Filter looping playlists (default on; use --filterloopingplaylists=false to disable)")
+	cmd.Flags().BoolVarP(&opts.filterShort, "filtershortplaylist", "y", false, "Filter short playlists (default on; use --filtershortplaylist=false to disable)")
+	cmd.Flags().IntVarP(&opts.filterShortValue, "filtershortplaylistvalue", "v", 20, "Short playlist length threshold in seconds")
+	cmd.Flags().BoolVarP(&opts.useImagePrefix, "useimageprefix", "i", false, "Use image prefix (compat)")
+	cmd.Flags().StringVarP(&opts.imagePrefixValue, "useimageprefixvalue", "x", "video-", "Image prefix (compat)")
+	cmd.Flags().BoolVarP(&opts.keepOrder, "keepstreamorder", "k", false, "Keep stream order")
+	cmd.Flags().BoolVarP(&opts.genSummary, "generatetextsummary", "m", false, "Generate quick summary block (default on; use --generatetextsummary=false to disable)")
+	cmd.Flags().BoolVarP(&opts.includeNotes, "includeversionandnotes", "q", false, "Include version and scan notes (default on; use --includeversionandnotes=false to disable)")
+	cmd.Flags().BoolVarP(&opts.groupByTime, "groupbytime", "j", false, "Group by time")
+	cmd.Flags().BoolVarP(&opts.forumsOnly, "forumsonly", "f", false, "Output only the forums paste block")
+	cmd.Flags().BoolVar(&opts.mainOnly, "main", false, "Output only the main playlist (likely what you want)")
+	cmd.Flags().BoolVarP(&opts.bigPlaylistOnly, "printonlybigplaylist", "z", false, "Print report with only biggest playlist (compat)")
+	cmd.Flags().BoolVarP(&opts.printToConsole, "printtoconsole", "w", false, "Print report to console (compat)")
+	cmd.Flags().BoolVarP(&opts.summaryOnly, "summaryonly", "s", false, "Output only the quick summary block (likely what you want)")
+	cmd.Flags().BoolVarP(&opts.isExecutedAsScript, "isexecutedasscript", "d", false, "Check if is executed as script (compat)")
+	cmd.Flags().BoolVar(&opts.list, "list", false, "List discovered playlists without scanning M2TS streams (writes to stdout)")
+	cmd.Flags().BoolVar(&opts.jsonOut, "json", false, "Output --list results as JSON (requires --list)")
+	cmd.Flags().BoolVar(&opts.selfUpdate, "self-update", false, "Update bdinfo to latest version (release builds only)")
+	cmd.Flags().BoolVar(&opts.selfUpdate, "update", false, "Update bdinfo to latest version (release builds only)")
+	cmd.Flags().BoolVar(&opts.progress, "progress", false, "Print scan progress to stderr")
 
-	rootCmd.AddCommand(updateCmd)
-	rootCmd.AddCommand(versionCmd)
+	cmd.AddCommand(updateCmd)
+	cmd.AddCommand(versionCmd)
+	return cmd
 }
 
 func main() {
@@ -185,6 +195,8 @@ func normalizeArgs(args []string) []string {
 		"--main": "--main",
 		"-s":     "--summaryonly", "--summaryonly": "--summaryonly",
 		"--stdout":   "--stdout",
+		"--list":     "--list",
+		"--json":     "--json",
 		"--progress": "--progress",
 	}
 
@@ -215,26 +227,26 @@ func normalizePlaylistName(name string) string {
 	return normalized
 }
 
-func filterROMToPlaylist(rom *bdrom.BDROM, playlistName string) error {
-	if rom == nil {
-		return errors.New("rom is nil")
+func parsePlaylistArgs(raw []string) []string {
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		for _, part := range strings.Split(entry, ",") {
+			normalized := normalizePlaylistName(part)
+			if normalized == "" {
+				continue
+			}
+			if _, ok := seen[normalized]; ok {
+				continue
+			}
+			seen[normalized] = struct{}{}
+			out = append(out, normalized)
+		}
 	}
-	normalized := normalizePlaylistName(playlistName)
-	if normalized == "" {
-		return nil
-	}
-
-	pl, ok := rom.PlaylistFiles[normalized]
-	if !ok {
-		return fmt.Errorf("playlist not found: %s", normalized)
-	}
-
-	rom.PlaylistFiles = map[string]*bdrom.PlaylistFile{normalized: pl}
-	rom.PlaylistOrder = []string{normalized}
-	return nil
+	return out
 }
 
-func runRoot(cmd *cobra.Command, args []string) error {
+func runRoot(cmd *cobra.Command, args []string, opts *rootOptions) error {
 	if opts.selfUpdate {
 		return runSelfUpdate(cmd.Context())
 	}
@@ -256,6 +268,9 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	s := settings.Default(cwd)
 
 	flags := cmd.Flags()
+	if err := validateListFlags(flags, opts.list, opts.jsonOut); err != nil {
+		return err
+	}
 	if flags.Changed("generatestreamdiagnostics") {
 		s.GenerateStreamDiagnostics = opts.genDiag
 	}
@@ -303,7 +318,14 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		s.ForumsOnly = opts.forumsOnly
 	}
 	if flags.Changed("playlist") {
-		s.PlaylistOnly = normalizePlaylistName(opts.playlist)
+		selected := parsePlaylistArgs(opts.playlists)
+		if len(selected) == 0 {
+			return errors.New("--playlist requires at least one playlist name")
+		}
+		s.PlaylistsOnly = selected
+		if len(selected) == 1 {
+			s.PlaylistOnly = selected[0]
+		}
 	}
 	if flags.Changed("main") {
 		s.MainPlaylistOnly = opts.mainOnly
@@ -311,7 +333,7 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	if flags.Changed("printonlybigplaylist") {
 		s.BigPlaylistOnly = opts.bigPlaylistOnly
 	}
-	if s.PlaylistOnly != "" {
+	if s.PlaylistOnly != "" || len(s.PlaylistsOnly) > 0 {
 		s.MainPlaylistOnly = false
 		s.BigPlaylistOnly = false
 	}
@@ -322,13 +344,18 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	if err := runForPath(cmd.Context(), opts.path, s, opts.progress); err != nil {
+	out := cmd.OutOrStdout()
+	errOut := cmd.ErrOrStderr()
+	if opts.list {
+		return runList(cmd.Context(), opts.path, s, opts.jsonOut, opts.progress, out, errOut)
+	}
+	if err := runForPath(cmd.Context(), opts.path, s, opts.progress, out, errOut); err != nil {
 		return err
 	}
 	if s.ReportFileName == "-" {
-		fmt.Fprintln(os.Stderr, "Scan complete.")
+		fmt.Fprintln(errOut, "Scan complete.")
 	} else {
-		fmt.Println("Scan complete.")
+		fmt.Fprintln(out, "Scan complete.")
 	}
 	return nil
 }
@@ -368,20 +395,8 @@ func runSelfUpdate(ctx context.Context) error {
 	return nil
 }
 
-func runForPath(ctx context.Context, path string, settings settings.Settings, progress bool) error {
-	lower := strings.ToLower(path)
-	if strings.HasSuffix(lower, ".iso") {
-		reportPath, err := scanAndReport(ctx, path, settings, progress)
-		if err != nil {
-			return err
-		}
-		if reportPath != "-" {
-			fmt.Printf("Report written: %s\n", reportPath)
-		}
-		return nil
-	}
-
-	bdmvDirs := []string{}
+// findDiscSources skips unreadable entries and does not descend into disc contents.
+func findDiscSources(path string) (bdmvDirs, isoFiles []string) {
 	_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -390,24 +405,31 @@ func runForPath(ctx context.Context, path string, settings settings.Settings, pr
 			bdmvDirs = append(bdmvDirs, p)
 			return filepath.SkipDir
 		}
+		if !d.IsDir() && strings.HasSuffix(strings.ToLower(p), ".iso") {
+			isoFiles = append(isoFiles, p)
+		}
 		return nil
 	})
-	isIsoLevel := false
-	isoFiles := []string{}
-	if len(bdmvDirs) == 0 {
-		_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if !d.IsDir() && strings.HasSuffix(strings.ToLower(p), ".iso") {
-				isoFiles = append(isoFiles, p)
-			}
-			return nil
-		})
-		if len(isoFiles) > 0 {
-			isIsoLevel = true
-			bdmvDirs = isoFiles
+	return bdmvDirs, isoFiles
+}
+
+func runForPath(ctx context.Context, path string, settings settings.Settings, progress bool, out io.Writer, errOut io.Writer) error {
+	lower := strings.ToLower(path)
+	if strings.HasSuffix(lower, ".iso") {
+		reportPath, err := scanAndReport(ctx, path, settings, progress, out, errOut)
+		if err != nil {
+			return err
 		}
+		if reportPath != "-" {
+			fmt.Fprintf(out, "Report written: %s\n", reportPath)
+		}
+		return nil
+	}
+
+	bdmvDirs, isoFiles := findDiscSources(path)
+	isIsoLevel := len(bdmvDirs) == 0 && len(isoFiles) > 0
+	if isIsoLevel {
+		bdmvDirs = isoFiles
 	}
 
 	if len(bdmvDirs) > 1 || isIsoLevel {
@@ -431,18 +453,18 @@ func runForPath(ctx context.Context, path string, settings settings.Settings, pr
 				}
 				reports = append(reports, settings.ReportFileName)
 			}
-			reportPath, err := scanAndReport(ctx, target, settings, progress)
+			reportPath, err := scanAndReport(ctx, target, settings, progress, out, errOut)
 			if err != nil {
 				return err
 			}
 			if oldReport == "" && reportPath != "-" {
-				fmt.Printf("Report written: %s\n", reportPath)
+				fmt.Fprintf(out, "Report written: %s\n", reportPath)
 			}
 		}
 		if oldReport != "" && len(reports) > 0 {
 			if len(reports) == 1 {
 				_ = os.Rename(reports[0], oldReport)
-				fmt.Printf("Report written: %s\n", oldReport)
+				fmt.Fprintf(out, "Report written: %s\n", oldReport)
 				return nil
 			}
 			combined, err := os.Create(oldReport)
@@ -459,28 +481,28 @@ func runForPath(ctx context.Context, path string, settings settings.Settings, pr
 				combined.WriteString("\n\n\n\n\n")
 				_ = os.Remove(reportFile)
 			}
-			fmt.Printf("Report written: %s\n", oldReport)
+			fmt.Fprintf(out, "Report written: %s\n", oldReport)
 			return nil
 		}
 		return nil
 	}
 
-	reportPath, err := scanAndReport(ctx, path, settings, progress)
+	reportPath, err := scanAndReport(ctx, path, settings, progress, out, errOut)
 	if err != nil {
 		return err
 	}
 	if reportPath != "-" {
-		fmt.Printf("Report written: %s\n", reportPath)
+		fmt.Fprintf(out, "Report written: %s\n", reportPath)
 	}
 	return nil
 }
 
-func scanAndReport(ctx context.Context, path string, settings settings.Settings, progress bool) (string, error) {
+func scanAndReport(ctx context.Context, path string, settings settings.Settings, progress bool, out io.Writer, errOut io.Writer) (string, error) {
 	start := time.Now()
 	var progressPrinter *scanProgressPrinter
 	if progress {
-		fmt.Fprintf(os.Stderr, "Scanning: %s\n", path)
-		progressPrinter = newScanProgressPrinter(os.Stderr)
+		fmt.Fprintf(errOut, "Scanning: %s\n", path)
+		progressPrinter = newScanProgressPrinter(errOut)
 	}
 
 	result, err := bdinfo.Run(ctx, bdinfo.Options{
@@ -492,7 +514,7 @@ func scanAndReport(ctx context.Context, path string, settings settings.Settings,
 			}
 			switch event.Stage {
 			case bdinfo.StageDiscovered:
-				fmt.Fprintf(os.Stderr, "Found %d playlists, %d clip infos, %d streams\n", event.Playlists, event.ClipInfos, event.Streams)
+				fmt.Fprintf(errOut, "Found %d playlists, %d clip infos, %d streams\n", event.Playlists, event.ClipInfos, event.Streams)
 			case bdinfo.StageClipInfo, bdinfo.StagePlaylist, bdinfo.StageInitialize, bdinfo.StageStream, bdinfo.StageScanComplete:
 				if progressPrinter != nil {
 					progressPrinter.Update(scanProgressFromEvent(event))
@@ -504,7 +526,7 @@ func scanAndReport(ctx context.Context, path string, settings settings.Settings,
 		return "", err
 	}
 
-	if err := writeReport(result.ReportPath, result.Report); err != nil {
+	if err := writeReport(result.ReportPath, result.Report, out); err != nil {
 		return "", err
 	}
 
@@ -512,7 +534,7 @@ func scanAndReport(ctx context.Context, path string, settings settings.Settings,
 		if progressPrinter != nil {
 			progressPrinter.Finish()
 		}
-		fmt.Fprintf(os.Stderr, "Scan complete in %s\n", time.Since(start).Round(time.Millisecond))
+		fmt.Fprintf(errOut, "Scan complete in %s\n", time.Since(start).Round(time.Millisecond))
 	}
 
 	return result.ReportPath, nil
@@ -557,14 +579,15 @@ func toLibrarySettings(s settings.Settings) bdinfo.Settings {
 		GroupByTime:               s.GroupByTime,
 		ForumsOnly:                s.ForumsOnly,
 		PlaylistOnly:              s.PlaylistOnly,
+		PlaylistsOnly:             slices.Clone(s.PlaylistsOnly),
 		MainPlaylistOnly:          s.MainPlaylistOnly,
 		SummaryOnly:               s.SummaryOnly,
 	}
 }
 
-func writeReport(reportPath string, output string) error {
+func writeReport(reportPath string, output string, out io.Writer) error {
 	if reportPath == "-" {
-		_, err := os.Stdout.WriteString(output)
+		_, err := io.WriteString(out, output)
 		return err
 	}
 
@@ -578,7 +601,7 @@ func writeReport(reportPath string, output string) error {
 
 type scanProgressPrinter struct {
 	mu             sync.Mutex
-	out            *os.File
+	out            io.Writer
 	lastStage      bdrom.ScanProgressStage
 	lastStreamEmit time.Time
 	streamStart    time.Time
@@ -588,7 +611,7 @@ type scanProgressPrinter struct {
 	lastLineLen    int
 }
 
-func newScanProgressPrinter(out *os.File) *scanProgressPrinter {
+func newScanProgressPrinter(out io.Writer) *scanProgressPrinter {
 	return &scanProgressPrinter{out: out}
 }
 

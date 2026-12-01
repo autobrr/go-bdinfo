@@ -6,8 +6,11 @@ package bdinfo
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/autobrr/go-bdinfo/internal/bdrom"
@@ -63,8 +66,12 @@ type Settings struct {
 	GroupByTime               bool
 	ForumsOnly                bool
 	PlaylistOnly              string
-	MainPlaylistOnly          bool
-	SummaryOnly               bool
+	// PlaylistsOnly restricts discovery and scanning to the selected playlists.
+	// Entries are normalized to XXXXX.MPLS and deduplicated while preserving order.
+	// When both PlaylistOnly and PlaylistsOnly are set, their selections are combined.
+	PlaylistsOnly    []string
+	MainPlaylistOnly bool
+	SummaryOnly      bool
 }
 
 // DefaultSettings returns library defaults equivalent to CLI defaults.
@@ -108,6 +115,7 @@ type PlaylistInfo struct {
 	SizeBytes       uint64
 	TotalBitrateBps uint64
 	HasHiddenTracks bool
+	HasLoops        bool
 	IsValid         bool
 }
 
@@ -121,7 +129,7 @@ type ScanInfo struct {
 type Result struct {
 	// Timelines describes playlists contributing to Run's selected report.
 	// Discovery returns timelines for every discovered playlist, or the explicit
-	// PlaylistOnly selection, independently of report filters. This is not HDR extraction.
+	// PlaylistOnly/PlaylistsOnly selection, independently of report filters. This is not HDR extraction.
 	Timelines []PlaylistTimeline
 	// Collection records factory decisions and transport outcomes separately from
 	// report generation. Discovery leaves it nil. Callback failures are nonfatal to Run.
@@ -172,7 +180,7 @@ func DiscoverPlaylists(ctx context.Context, options Options) (Result, error) {
 	defer rom.Close()
 	rom.CaptureTimeline = options.IncludeTimeline || options.VideoConsumer != nil
 
-	if err := filterROMToPlaylist(rom, cfg.PlaylistOnly); err != nil {
+	if err := filterROMToPlaylists(rom, cfg.PlaylistOnly, cfg.PlaylistsOnly); err != nil {
 		return Result{}, err
 	}
 
@@ -257,7 +265,7 @@ func Run(ctx context.Context, options Options) (Result, error) {
 	rom.CaptureTimeline = options.IncludeTimeline || options.VideoConsumer != nil
 	rom.VideoConsumer = options.VideoConsumer
 
-	if err := filterROMToPlaylist(rom, cfg.PlaylistOnly); err != nil {
+	if err := filterROMToPlaylists(rom, cfg.PlaylistOnly, cfg.PlaylistsOnly); err != nil {
 		return Result{}, err
 	}
 
@@ -429,6 +437,7 @@ func buildPlaylistInfo(playlists []*bdrom.PlaylistFile, metadataOnly bool) []Pla
 			SizeBytes:       sizeBytes,
 			TotalBitrateBps: totalBitrateBps,
 			HasHiddenTracks: playlist.HasHiddenTracks,
+			HasLoops:        playlist.HasLoops,
 			IsValid:         playlist.IsValid(),
 		})
 	}
@@ -465,6 +474,7 @@ func fromInternalSettings(s internalsettings.Settings) Settings {
 		GroupByTime:               s.GroupByTime,
 		ForumsOnly:                s.ForumsOnly,
 		PlaylistOnly:              s.PlaylistOnly,
+		PlaylistsOnly:             slices.Clone(s.PlaylistsOnly),
 		MainPlaylistOnly:          s.MainPlaylistOnly,
 		SummaryOnly:               s.SummaryOnly,
 	}
@@ -486,20 +496,80 @@ func toInternalSettings(s Settings) internalsettings.Settings {
 		GroupByTime:               s.GroupByTime,
 		ForumsOnly:                s.ForumsOnly,
 		PlaylistOnly:              s.PlaylistOnly,
+		PlaylistsOnly:             slices.Clone(s.PlaylistsOnly),
 		MainPlaylistOnly:          s.MainPlaylistOnly,
 		SummaryOnly:               s.SummaryOnly,
 	}
 }
 
-func filterROMToPlaylist(rom *bdrom.BDROM, playlistName string) error {
-	if rom == nil || playlistName == "" {
+func normalizePlaylistName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	base := filepath.Base(trimmed)
+	normalized := strings.ToUpper(base)
+	if filepath.Ext(normalized) == "" {
+		normalized += ".MPLS"
+	}
+	return normalized
+}
+
+func normalizePlaylistSelection(playlistOnly string, playlistsOnly []string) []string {
+	raw := make([]string, 0, len(playlistsOnly)+1)
+	if playlistOnly != "" {
+		raw = append(raw, playlistOnly)
+	}
+	raw = append(raw, playlistsOnly...)
+
+	seen := make(map[string]struct{}, len(raw))
+	selected := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		for _, part := range strings.Split(entry, ",") {
+			normalized := normalizePlaylistName(part)
+			if normalized == "" {
+				continue
+			}
+			if _, ok := seen[normalized]; ok {
+				continue
+			}
+			seen[normalized] = struct{}{}
+			selected = append(selected, normalized)
+		}
+	}
+	return selected
+}
+
+func filterROMToPlaylists(rom *bdrom.BDROM, playlistOnly string, playlistsOnly []string) error {
+	if rom == nil {
 		return nil
 	}
-	pl, ok := rom.PlaylistFiles[playlistName]
-	if !ok {
-		return errors.New("playlist not found: " + playlistName)
+	selected := normalizePlaylistSelection(playlistOnly, playlistsOnly)
+	if len(selected) == 0 {
+		if playlistOnly != "" || len(playlistsOnly) > 0 {
+			return errors.New("playlist selection contains no playlist names")
+		}
+		return nil
 	}
-	rom.PlaylistFiles = map[string]*bdrom.PlaylistFile{playlistName: pl}
-	rom.PlaylistOrder = []string{playlistName}
+
+	filtered := make(map[string]*bdrom.PlaylistFile, len(selected))
+	var missing []string
+	for _, name := range selected {
+		pl, ok := rom.PlaylistFiles[name]
+		if !ok {
+			missing = append(missing, name)
+			continue
+		}
+		filtered[name] = pl
+	}
+	if len(missing) == 1 {
+		return fmt.Errorf("playlist not found: %s", missing[0])
+	}
+	if len(missing) > 1 {
+		return fmt.Errorf("playlists not found: %s", strings.Join(missing, ", "))
+	}
+
+	rom.PlaylistFiles = filtered
+	rom.PlaylistOrder = selected
 	return nil
 }
