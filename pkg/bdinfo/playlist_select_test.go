@@ -344,4 +344,19 @@ func TestPlaylistSelection_BackwardCompatAndMissingErrors(t *testing.T) {
 			t.Fatalf("err = %v, want playlists not found: 00098.MPLS, 00099.MPLS", err)
 		}
 	})
+
+	t.Run("HasLoops exposed on PlaylistInfo", func(t *testing.T) {
+		loopDisc := discFixture(t) // writeDiscFixture repeats 00001.M2TS at identical In45
+		cfg := bdinfo.DefaultSettings(".")
+		cfg.FilterLoopingPlaylists = false
+		cfg.FilterShortPlaylists = false
+
+		res, err := bdinfo.DiscoverPlaylists(t.Context(), bdinfo.Options{Path: loopDisc, Settings: cfg})
+		if err != nil {
+			t.Fatalf("DiscoverPlaylists() error = %v", err)
+		}
+		if len(res.Playlists) == 0 || !res.Playlists[0].HasLoops {
+			t.Fatalf("expected HasLoops=true on looping fixture, got %+v", res.Playlists)
+		}
+	})
 }

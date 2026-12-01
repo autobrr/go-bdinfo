@@ -44,6 +44,9 @@ bdinfo /path/to/bluray --summaryonly --main --stdout
 bdinfo /path/to/bluray --forumsonly --main
 bdinfo /path/to/bluray --main
 bdinfo /path/to/bluray --summaryonly
+bdinfo /path/to/bluray --list
+bdinfo /path/to/bluray --list --json
+bdinfo /path/to/bluray --playlist 00001.mpls,00002.mpls --summaryonly --stdout
 bdinfo update
 bdinfo version
 ```
@@ -187,6 +190,8 @@ collection buffers, detailed timeline allocations, or new workers.
 
 - `-o, --reportfilename` (use `-` for stdout)
 - `--stdout` (write report to stdout)
+- `--list` (list discovered playlists to stdout without scanning M2TS streams or writing report files; cannot be combined with report output/format flags)
+- `--json` (output `--list` results as structured JSON including disc metadata, playlists, clips, angles, loop flag, and 45 kHz timeline; requires `--list`)
 - `--playlist` (process only selected playlist(s), comma-separated or repeatable, e.g. `--playlist 00001.mpls,00002.mpls` or `--playlist 00001 --playlist 00002`)
 - `--main` (only main playlist; likely what you want)
 - `-f, --forumsonly` (only forums paste block)

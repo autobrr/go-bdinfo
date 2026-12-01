@@ -115,6 +115,7 @@ type PlaylistInfo struct {
 	SizeBytes       uint64
 	TotalBitrateBps uint64
 	HasHiddenTracks bool
+	HasLoops        bool
 	IsValid         bool
 }
 
@@ -436,6 +437,7 @@ func buildPlaylistInfo(playlists []*bdrom.PlaylistFile, metadataOnly bool) []Pla
 			SizeBytes:       sizeBytes,
 			TotalBitrateBps: totalBitrateBps,
 			HasHiddenTracks: playlist.HasHiddenTracks,
+			HasLoops:        playlist.HasLoops,
 			IsValid:         playlist.IsValid(),
 		})
 	}

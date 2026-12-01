@@ -50,6 +50,8 @@ type rootOptions struct {
 	summaryOnly      bool
 	stdout           bool
 	printToConsole   bool
+	list             bool
+	jsonOut          bool
 	selfUpdate       bool
 	progress         bool
 
@@ -144,6 +146,8 @@ func newRootCmd() *cobra.Command {
 	cmd.Flags().BoolVarP(&opts.printToConsole, "printtoconsole", "w", false, "Print report to console (compat)")
 	cmd.Flags().BoolVarP(&opts.summaryOnly, "summaryonly", "s", false, "Output only the quick summary block (likely what you want)")
 	cmd.Flags().BoolVarP(&opts.isExecutedAsScript, "isexecutedasscript", "d", false, "Check if is executed as script (compat)")
+	cmd.Flags().BoolVar(&opts.list, "list", false, "List discovered playlists without scanning M2TS streams (writes to stdout)")
+	cmd.Flags().BoolVar(&opts.jsonOut, "json", false, "Output --list results as JSON (requires --list)")
 	cmd.Flags().BoolVar(&opts.selfUpdate, "self-update", false, "Update bdinfo to latest version (release builds only)")
 	cmd.Flags().BoolVar(&opts.selfUpdate, "update", false, "Update bdinfo to latest version (release builds only)")
 	cmd.Flags().BoolVar(&opts.progress, "progress", false, "Print scan progress to stderr")
@@ -191,6 +195,8 @@ func normalizeArgs(args []string) []string {
 		"--main": "--main",
 		"-s":     "--summaryonly", "--summaryonly": "--summaryonly",
 		"--stdout":   "--stdout",
+		"--list":     "--list",
+		"--json":     "--json",
 		"--progress": "--progress",
 	}
 
@@ -297,6 +303,9 @@ func runRoot(cmd *cobra.Command, args []string, opts *rootOptions) error {
 	s := settings.Default(cwd)
 
 	flags := cmd.Flags()
+	if err := validateListFlags(flags, opts.list, opts.jsonOut); err != nil {
+		return err
+	}
 	if flags.Changed("generatestreamdiagnostics") {
 		s.GenerateStreamDiagnostics = opts.genDiag
 	}
@@ -372,6 +381,9 @@ func runRoot(cmd *cobra.Command, args []string, opts *rootOptions) error {
 
 	out := cmd.OutOrStdout()
 	errOut := cmd.ErrOrStderr()
+	if opts.list {
+		return runList(cmd.Context(), opts.path, s, opts.jsonOut, opts.progress, out, errOut)
+	}
 	if err := runForPath(cmd.Context(), opts.path, s, opts.progress, out, errOut); err != nil {
 		return err
 	}
