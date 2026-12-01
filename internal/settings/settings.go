@@ -21,6 +21,7 @@ type Settings struct {
 	GroupByTime               bool
 	ForumsOnly                bool
 	PlaylistOnly              string
+	PlaylistsOnly             []string
 	MainPlaylistOnly          bool
 	SummaryOnly               bool
 }
